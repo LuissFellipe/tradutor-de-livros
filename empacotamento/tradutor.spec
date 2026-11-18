@@ -71,9 +71,27 @@ excludes = [
     "tkinter", "pytest", "IPython", "matplotlib",
 ]
 
+
+def pastas_delvewheel() -> list[tuple[str, str]]:
+    """Windows: as DLLs que o delvewheel põe em `<pacote>.libs/`, ao lado do pacote.
+
+    O pacote registra essa pasta ao ser importado (os.add_dll_directory), e o
+    PyInstaller não a copia. Sem ela o motor.exe parava no import do hyperscan
+    (glossário do BabelDOC): "DLL load failed while importing _hs_ext" (CI,
+    2026-11-18). Leva todas, porque outros pacotes podem vir no mesmo formato.
+    """
+    if not WINDOWS:
+        return []
+    import sysconfig
+
+    site = Path(sysconfig.get_paths()["purelib"])
+    return [(str(dll), pasta.name) for pasta in site.glob("*.libs") if pasta.is_dir() for dll in pasta.glob("*.dll")]
+
+
 a = Analysis(
     [str(RAIZ / "empacotamento" / "entrada.py")],
     pathex=[str(RAIZ)],
+    binaries=pastas_delvewheel(),
     datas=datas,
     hiddenimports=hiddenimports,
     excludes=excludes,

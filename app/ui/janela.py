@@ -208,16 +208,62 @@ def escolher_pdf_com_um_clique(pai: QWidget, pasta: Path) -> Path | None:
     return Path(escolhidos[0]) if escolhidos else None
 
 
+def botao_icone(texto: str, dica: str, ao_clicar, tamanho: int = 18) -> QPushButton:
+    """Botão quadrado de 34 px com um símbolo (×, ↑, ↓)."""
+    b = botao(texto, "fantasma")
+    b.setToolTip(dica)
+    # 34 px e sem o preenchimento lateral da pílula: com ele, o "×" era cortado
+    # até virar um ponto.
+    b.setFixedSize(34, 34)
+    # Desligada (↑ do primeiro, ↓ do último) sem a borda: com ela, parecia clicável.
+    b.setStyleSheet(f"QPushButton {{ padding: 0; font-size: {tamanho}px; }}"
+                    "QPushButton:disabled { border-color: transparent; }")
+    b.clicked.connect(lambda _=False: ao_clicar())
+    return b
+
+
+def linha_livro(nome: str, info: str, largura_nome: int, ao_tirar=None, ao_subir=None, ao_descer=None) -> QWidget:
+    """Um livro numa lista: ícone, nome, informação e os botões que couberem.
+    Sem ao_subir / ao_descer (primeiro / último da lista), a seta fica desligada."""
+    w = QWidget()
+    lay = QHBoxLayout(w)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(12)
+    lay.addWidget(IconePDF())
+    col = QVBoxLayout()
+    col.setSpacing(1)
+    r_nome = rotulo("", "forte")
+    r_nome.setWordWrap(False)
+    r_nome.setText(r_nome.fontMetrics().elidedText(nome, Qt.TextElideMode.ElideMiddle, largura_nome))
+    r_nome.setToolTip(nome)
+    col.addWidget(r_nome)
+    col.addWidget(rotulo(info, "suave"))
+    lay.addLayout(col, 1)
+    if ao_subir is not None or ao_descer is not None:
+        setas = QHBoxLayout()
+        setas.setSpacing(0)
+        for texto, dica, acao in (("↑", "Traduzir antes", ao_subir), ("↓", "Traduzir depois", ao_descer)):
+            b = botao_icone(texto, dica, acao or (lambda: None), 16)
+            b.setEnabled(acao is not None)
+            setas.addWidget(b)
+        lay.addLayout(setas)
+    if ao_tirar is not None:
+        lay.addWidget(botao_icone("×", "Tirar da lista", ao_tirar))
+    return w
+
+
 class CartaoFila(QFrame):
-    """Os livros escolhidos, embaixo da capa no canvas: um por linha, com ✕ para
-    tirar, e "+ Adicionar outro livro" no pé (a fila traduz um de cada vez)."""
+    """Os livros escolhidos, embaixo da capa no canvas: um por linha, com ↑ ↓
+    para mudar a ordem e × para tirar, e "+ Adicionar outro livro" no pé (a fila
+    traduz um de cada vez, de cima para baixo)."""
 
     VISIVEIS = 4
 
-    def __init__(self, ao_adicionar, ao_tirar, parent=None):
+    def __init__(self, ao_adicionar, ao_tirar, ao_mover, parent=None):
         super().__init__(parent)
         self.setProperty("papel", "cartao")
         self._ao_tirar = ao_tirar
+        self._ao_mover = ao_mover  # (índice, +1 | -1)
         self._lay = QVBoxLayout(self)
         self._lay.setContentsMargins(16, 12, 14, 12)
         self._lay.setSpacing(8)
@@ -254,29 +300,78 @@ class CartaoFila(QFrame):
         self.updateGeometry()
 
     def _linha(self, i: int, nome: str, info: str, total: int) -> QWidget:
-        w = QWidget()
-        lay = QHBoxLayout(w)
-        lay.setContentsMargins(0, 0, 0, 0)
+        if total == 1:
+            return linha_livro(nome, info, 250, ao_tirar=lambda: self._ao_tirar(i))
+        return linha_livro(
+            nome, f"{i + 1}º na fila · {info}",
+            180,  # as setas tomam 68 px; o nome encolhe para o cartão não alargar
+            ao_tirar=lambda: self._ao_tirar(i),
+            ao_subir=(lambda: self._ao_mover(i, -1)) if i > 0 else None,
+            ao_descer=(lambda: self._ao_mover(i, +1)) if i < total - 1 else None,
+        )
+
+
+class DialogoFila(QDialog):
+    """Durante a tradução: os livros que esperam, com ↑ ↓ e ×. Cada clique já
+    vale (grava a fila); a lista se redesenha quando o executor avisa que a fila
+    mudou, inclusive quando o livro atual termina e o primeiro daqui começa."""
+
+    def __init__(self, executor: Executor, parent=None):
+        super().__init__(parent)
+        self.executor = executor
+        self.setWindowTitle("Ordem da fila")
+        self.setObjectName("sobre")  # mesmo fundo do "Sobre o projeto"
+        self.setFixedWidth(560)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(32, 28, 32, 24)
         lay.setSpacing(12)
-        lay.addWidget(IconePDF())
-        col = QVBoxLayout()
-        col.setSpacing(1)
-        r_nome = rotulo("", "forte")
-        r_nome.setWordWrap(False)
-        r_nome.setText(r_nome.fontMetrics().elidedText(nome, Qt.TextElideMode.ElideMiddle, 250))
-        r_nome.setToolTip(nome)
-        col.addWidget(r_nome)
-        col.addWidget(rotulo((f"{i + 1}º na fila · " if total > 1 else "") + info, "suave"))
-        lay.addLayout(col, 1)
-        tirar = botao("×", "fantasma")
-        tirar.setToolTip("Tirar da lista")
-        # 34 px e sem o preenchimento lateral da pílula: com ele, o "×" era cortado
-        # até virar um ponto.
-        tirar.setFixedSize(34, 34)
-        tirar.setStyleSheet("padding: 0; font-size: 18px;")
-        tirar.clicked.connect(lambda _=False, k=i: self._ao_tirar(k))
-        lay.addWidget(tirar)
-        return w
+        lay.addWidget(rotulo("Ordem da fila", "titulo3"))
+        self.rot_atual = rotulo("", "suave")
+        self.rot_atual.setWordWrap(True)
+        lay.addWidget(self.rot_atual)
+        lay.addSpacing(4)
+        self._linhas = QVBoxLayout()
+        self._linhas.setSpacing(10)
+        lay.addLayout(self._linhas)
+        lay.addSpacing(6)
+        botoes = QHBoxLayout()
+        botoes.addStretch()
+        fechar = botao("Pronto")
+        fechar.clicked.connect(self.accept)
+        botoes.addWidget(fechar)
+        lay.addLayout(botoes)
+        executor.mudou.connect(self.redesenhar)
+        self.redesenhar()
+
+    def done(self, r):
+        self.executor.mudou.disconnect(self.redesenhar)
+        super().done(r)
+
+    def redesenhar(self):
+        atual = self.executor.atual
+        self.rot_atual.setText(
+            (f"Traduzindo agora: {nome_curto(Path(atual.entrada).name)}. " if atual else "")
+            + "Os de baixo esperam, e o de cima é o próximo."
+        )
+        while self._linhas.count():
+            w = self._linhas.takeAt(0).widget()
+            if w:
+                w.hide()
+                w.deleteLater()
+        esperando = self.executor.esperando()
+        if not esperando:
+            self._linhas.addWidget(rotulo("Nenhum livro esperando.", "suave"))
+        for n, item in enumerate(esperando):
+            info = f"{n + 1}º · " + (f"{item.paginas_livro} páginas" if item.paginas_livro else "")
+            w = linha_livro(
+                Path(item.entrada).name, info.rstrip(" ·"), 280,
+                ao_tirar=lambda k=item.id: self.executor.tirar(k),
+                ao_subir=(lambda k=item.id, p=n - 1: self.executor.mover(k, p)) if n > 0 else None,
+                ao_descer=(lambda k=item.id, p=n + 1: self.executor.mover(k, p)) if n < len(esperando) - 1 else None,
+            )
+            self._linhas.addWidget(w)
+            w.show()
+        self.adjustSize()
 
 
 class Janela(QMainWindow):
@@ -312,6 +407,7 @@ class Janela(QMainWindow):
         self._etapa_texto = ""
         self._detalhe_fase = ""
         self._pausado = False
+        self._kicker_texto = "TRADUZINDO"
         self._tela_anterior: QWidget | None = None
 
         self.fundo = Fundo()
@@ -451,7 +547,7 @@ class Janela(QMainWindow):
         self.rot_rodape.linkActivated.connect(lambda _: self.mostrar_sobre())
         col.addWidget(self.rot_rodape)
 
-        self.cartao = CartaoFila(self.escolher_dialogo, self._tirar_selecionado, self.canvas_inicio)
+        self.cartao = CartaoFila(self.escolher_dialogo, self._tirar_selecionado, self._mover_selecionado, self.canvas_inicio)
         self.canvas_inicio.rodape = self.cartao
         self.canvas_inicio.clicado.connect(self.escolher_dialogo)
         self._mostrar_pasta()
@@ -461,7 +557,18 @@ class Janela(QMainWindow):
         w, col, self.canvas_prog = self._tela()
         self.col_prog = col
         self.kicker_prog = rotulo("TRADUZINDO", "kicker")
-        col.addWidget(self.kicker_prog)
+        # O link da fila fica na linha do "LIVRO 1 DE 4", à direita: embaixo do
+        # terminal não havia altura em 980x640 (o terminal o cobria), e na
+        # fileira de baixo Pausar, Cancelar e Segundo plano já ocupam os 420 px.
+        self.bt_ordem = botao("", "link")
+        self.bt_ordem.clicked.connect(self.mostrar_fila)
+        self.bt_ordem.hide()
+        linha_kicker = QHBoxLayout()
+        linha_kicker.setContentsMargins(0, 0, 0, 0)
+        linha_kicker.addWidget(self.kicker_prog)
+        linha_kicker.addStretch()
+        linha_kicker.addWidget(self.bt_ordem)
+        col.addLayout(linha_kicker)
         self.rot_livro = rotulo("", "titulo2")
         col.addWidget(self.rot_livro)
         self.placar = Placar()
@@ -688,6 +795,12 @@ class Janela(QMainWindow):
             del self.selecionados[indice]
         self._mostrar_selecao()
 
+    def _mover_selecionado(self, indice: int, delta: int):
+        destino = indice + delta
+        if 0 <= indice < len(self.selecionados) and 0 <= destino < len(self.selecionados):
+            self.selecionados.insert(destino, self.selecionados.pop(indice))
+        self._mostrar_selecao()
+
     def _mostrar_selecao(self, capa_de: Path | None = None):
         """Capa (do último escolhido), cartão com a lista, botão e previsão."""
         if not self.selecionados:
@@ -804,6 +917,7 @@ class Janela(QMainWindow):
 
     def _kicker(self, texto: str) -> str:
         """"TRADUZINDO" ou "TRADUZINDO · LIVRO 2 DE 5" quando há fila."""
+        self._kicker_texto = texto
         if not self.executor.atual:
             return texto
         n, total = self.executor.fila.posicao(self.executor.atual.id)
@@ -858,6 +972,10 @@ class Janela(QMainWindow):
                 texto = "Traduzindo o texto" if fase == "Traduzir o texto" else fase
                 linhas.append(("atual", texto, self._detalhe_fase))
         depois = self.executor.esperando()
+        self.bt_ordem.setText(f"Mudar a ordem ({len(depois)} na fila)" if len(depois) > 1 else "Ver a fila")
+        self.bt_ordem.setVisible(bool(depois))
+        if self.trabalho:  # tirar um livro da fila muda o "LIVRO 2 DE 5"
+            self.kicker_prog.setText(self._kicker(self._kicker_texto))
         if depois:
             nomes = ", ".join(nome_curto(Path(i.entrada).name) for i in depois)
             linhas.insert(1, ("pendente", f"Na fila: mais {len(depois)}", nomes))
@@ -1324,8 +1442,7 @@ class Janela(QMainWindow):
                 novos += 1
         if novos:
             self._avisar("Adicionado à fila", f"{novos} livro(s) entram depois do atual.")
-            self._atualizar_terminal()
-            self.kicker_prog.setText(self._kicker("PAUSADO" if self._pausado else "TRADUZINDO"))
+            self._atualizar_terminal()  # refaz também o "LIVRO 1 DE N" do topo
 
     def mostrar_janela(self):
         self.showNormal()
@@ -1376,6 +1493,9 @@ class Janela(QMainWindow):
             self._receber_pdfs(pdfs)
 
     # -- sobre o projeto -------------------------------------------------------
+    def mostrar_fila(self):
+        DialogoFila(self.executor, self).exec()
+
     def mostrar_sobre(self):
         self._dialogo_sobre().exec()
 

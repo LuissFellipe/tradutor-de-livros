@@ -158,3 +158,98 @@ def test_retomada_ao_abrir(tmp_path, monkeypatch):
     j.continuar_pendente()
     assert len(TrabalhoFalso.criados) == 1 and TrabalhoFalso.criados[0].estado.entrada == str(a)
     _descartar(j)
+
+
+def _nomes_selecionados(j):
+    return [s["pdf"].stem for s in j.selecionados]
+
+
+def _botoes(w):
+    from PySide6.QtWidgets import QPushButton
+
+    return {b.text(): b for b in w.findChildren(QPushButton)}
+
+
+def test_mudar_a_ordem_antes_de_traduzir(janela):
+    j, app, tmp = janela
+    for n in "ABC":
+        j.escolher_pdf(_pdf(tmp / f"{n}.pdf"))
+    j._mover_selecionado(2, -1)
+    assert _nomes_selecionados(j) == ["A", "C", "B"]
+    j._mover_selecionado(0, -1)  # o primeiro não sobe mais
+    j._mover_selecionado(2, +1)  # o último não desce mais
+    assert _nomes_selecionados(j) == ["A", "C", "B"]
+
+    # As setas do cartão: o primeiro sem ↑, o último sem ↓, e o clique reordena.
+    linhas = [j.cartao._linhas.itemAt(i).widget() for i in range(j.cartao._linhas.count())]
+    assert not _botoes(linhas[0])["↑"].isEnabled() and _botoes(linhas[0])["↓"].isEnabled()
+    assert not _botoes(linhas[2])["↓"].isEnabled()
+    _botoes(linhas[0])["↓"].click()
+    assert _nomes_selecionados(j) == ["C", "A", "B"]
+
+    j.traduzir()  # a fila roda na ordem escolhida
+    assert TrabalhoFalso.criados[0].estado.entrada == str(tmp / "C.pdf")
+    TrabalhoFalso.criados[0].terminar(_pdf(tmp / "C (PT).pdf"))
+    assert TrabalhoFalso.criados[1].estado.entrada == str(tmp / "A.pdf")
+
+
+def test_mudar_a_ordem_durante_a_traducao(janela):
+    from app.ui.janela import DialogoFila
+
+    j, app, tmp = janela
+    for n in "ABCD":
+        j.escolher_pdf(_pdf(tmp / f"{n}.pdf"))
+    j.traduzir()
+    assert j.bt_ordem.isVisibleTo(j) and j.bt_ordem.text() == "Mudar a ordem (3 na fila)"
+
+    d = DialogoFila(j.executor, j)
+    esperando = lambda: [__import__("pathlib").Path(i.entrada).stem for i in j.executor.esperando()]
+    assert esperando() == ["B", "C", "D"]
+    linhas = [d._linhas.itemAt(i).widget() for i in range(d._linhas.count())]
+    _botoes(linhas[2])["↑"].click()  # D antes de C
+    assert esperando() == ["B", "D", "C"]
+    assert F.Fila.carregar().itens[2].entrada.endswith("D.pdf")  # gravado na hora
+
+    # A lista se redesenha sozinha: o × do primeiro tira B da fila.
+    linhas = [d._linhas.itemAt(i).widget() for i in range(d._linhas.count())]
+    _botoes(linhas[0])["×"].click()
+    assert esperando() == ["D", "C"]
+    assert j.kicker_prog.text() == "TRADUZINDO · LIVRO 1 DE 3"
+    assert j.bt_ordem.text() == "Mudar a ordem (2 na fila)"
+
+    # O livro atual termina com a janelinha aberta: o próximo é D, e ele sai da lista.
+    TrabalhoFalso.criados[0].terminar(_pdf(tmp / "A (PT).pdf"))
+    assert TrabalhoFalso.criados[1].estado.entrada == str(tmp / "D.pdf")
+    assert "D.pdf" in d.rot_atual.text() or "Traduzindo agora: D" in d.rot_atual.text()
+    assert d._linhas.count() == 1
+    d.accept()
+    assert j.bt_ordem.text() == "Ver a fila"
+
+    TrabalhoFalso.criados[1].terminar(_pdf(tmp / "D (PT).pdf"))
+    TrabalhoFalso.criados[2].terminar(_pdf(tmp / "C (PT).pdf"))
+    assert len(TrabalhoFalso.criados) == 3  # B não rodou
+    assert j.rot_fim.text().startswith("3 de 3 livros")
+
+
+def test_tirar_da_fila_apaga_o_estado_de_antes(tmp_path, monkeypatch):
+    """Livro que começou numa sessão anterior e foi tirado da fila não pode
+    voltar na próxima abertura como "continuar de onde parou"."""
+    monkeypatch.setattr(config, "pasta_dados", lambda: tmp_path)
+    QApplication.instance() or QApplication([])
+    from app.core import estado
+    from app.core.estado import Estado
+    from app.core.executor import Executor
+
+    a, b = (_pdf(tmp_path / f"{n}.pdf") for n in "AB")
+    e = Estado(entrada=str(b), pasta_saida=str(tmp_path), origem="en", formato="ambos", ocr=False)
+    e.salvar()
+    fila = F.Fila.carregar()
+    fila.adicionar(a, tmp_path)
+    x = fila.adicionar(b, tmp_path, estado_id=e.id)
+    ex = Executor(fila, TrabalhoFalso)
+    TrabalhoFalso.criados = []
+    ex.andar()
+    assert ex.tirar(x.id)
+    assert [i.entrada for i in fila.itens] == [str(a)]
+    assert all(p.id != e.id for p in estado.todos_pendentes())
+    assert not ex.tirar(ex.atual.id)  # o que está traduzindo só sai cancelando

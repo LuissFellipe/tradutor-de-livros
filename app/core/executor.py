@@ -96,6 +96,24 @@ class Executor(QObject):
         """Os que estão na fila depois do atual."""
         return [i for i in self.fila.itens if i.situacao == F.NA_FILA]
 
+    def mover(self, id_: str, nova_posicao: int) -> bool:
+        """Muda a ordem entre os que esperam (0 = o próximo). O atual não se move."""
+        ok = self.fila.mover(id_, nova_posicao)
+        if ok:
+            self.mudou.emit()
+        return ok
+
+    def tirar(self, id_: str) -> bool:
+        """Tira da fila um livro que espera. Se ele já tinha começado numa sessão
+        anterior, o Estado dele vai junto (senão a retomada o ofereceria de novo)."""
+        item = self.fila.item(id_)
+        if item is None or item.situacao != F.NA_FILA:
+            return False
+        self._descartar_estado(item)
+        self.fila.remover(id_)
+        self.mudou.emit()
+        return True
+
     def cancelar_tudo(self) -> None:
         """Cancela o atual e tira da fila os que esperam."""
         for item in self.esperando():

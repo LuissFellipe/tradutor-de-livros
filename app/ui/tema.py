@@ -190,6 +190,7 @@ QPushButton[papel="cta"]:disabled {{
     background: {t.vidro_forte}; color: {t.fraco}; border: 1px solid {t.fio};
 }}
 QPushButton[papel="fantasma"] {{ background: transparent; color: {t.suave}; }}
+QPushButton[papel="fantasma"]:disabled {{ color: {t.fraco}; }}
 QPushButton[papel="link"] {{
     background: transparent; border: none; color: {t.destaque}; padding: 0; font-size: 13px;
 }}

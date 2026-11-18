@@ -25,6 +25,10 @@ def avisar_primeira(mensagem: str) -> bool:
     s.write((mensagem + "\n").encode("utf-8"))
     s.flush()
     s.waitForBytesWritten(1000)
+    # Espera a primeira cópia confirmar antes de fechar. Sair logo depois de
+    # escrever perdia o recado no Windows (medido no CI em 2026-11-18): o pipe
+    # fechava antes de a primeira cópia ler.
+    s.waitForReadyRead(3000)
     s.disconnectFromServer()
     return True
 
@@ -63,6 +67,14 @@ class Escuta(QObject):
             dados = bytes(c.readAll())
         except RuntimeError:
             return  # o servidor está sendo destruído e levou o socket junto
+        recebeu = False
         for linha in dados.decode("utf-8", "replace").splitlines():
             if linha.strip():
+                recebeu = True
                 self.recado.emit(linha.strip())
+        if recebeu:
+            try:
+                c.write(b"ok\n")  # a segunda cópia pode sair (ver avisar_primeira)
+                c.flush()
+            except RuntimeError:
+                pass

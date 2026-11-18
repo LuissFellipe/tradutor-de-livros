@@ -503,7 +503,12 @@ Lista de trabalho, na ordem em que deve ser feita. O que está em
 - [x] `.github/workflows/windows.yml`: testes, PyInstaller, teste do
   executável, Inno Setup; o instalador sai como artefato, e numa *tag* `v*`
   vai para *Releases*.
-- [ ] **Primeira execução do workflow** no Windows do GitHub.
+- [x] **Workflow rodando no Windows do GitHub** (2026-11-18): instalador de
+  **194 MB**, ~8 min por execução. No `windows-2022`, o teste do executável
+  traduziu 1 página em 84 s (com o download dos modelos), com 0 falhas, e o
+  cancelamento deixou 0 processos. Foram 4 execuções até passar: caminhos no
+  teste da fila; recado da segunda cópia perdido (agora ela espera um "ok");
+  DLL do `hyperscan` em `hyperscan.libs/`, que o PyInstaller não levava.
 
 **Teste num Windows limpo** (PC ou máquina virtual com o Windows 11 de
 avaliação da Microsoft):

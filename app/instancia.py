@@ -43,9 +43,26 @@ class Escuta(QObject):
         while self._srv.hasPendingConnections():
             c = self._srv.nextPendingConnection()
             c.readyRead.connect(lambda c=c: self._ler(c))
-            c.disconnected.connect(c.deleteLater)
+            # No Windows (pipe nomeado) o recado pode chegar junto com a
+            # conexão, antes de o readyRead estar ligado, e ele não dispara de
+            # novo para o que já está no buffer; a segunda cópia também pode
+            # desconectar antes de alguém ler. Lê nos dois momentos.
+            c.disconnected.connect(lambda c=c: self._fechou(c))
+            if c.bytesAvailable():
+                self._ler(c)
+
+    def _fechou(self, c: QLocalSocket):
+        self._ler(c)
+        try:
+            c.deleteLater()
+        except RuntimeError:
+            pass  # o servidor está sendo destruído e levou o socket junto
 
     def _ler(self, c: QLocalSocket):
-        for linha in bytes(c.readAll()).decode("utf-8", "replace").splitlines():
+        try:
+            dados = bytes(c.readAll())
+        except RuntimeError:
+            return  # o servidor está sendo destruído e levou o socket junto
+        for linha in dados.decode("utf-8", "replace").splitlines():
             if linha.strip():
                 self.recado.emit(linha.strip())

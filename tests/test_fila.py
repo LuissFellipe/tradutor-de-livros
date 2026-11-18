@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QObject, Signal
@@ -6,6 +7,11 @@ from PySide6.QtCore import QObject, Signal
 from app.core import config
 from app.core import fila as F
 from app.core.executor import Executor
+
+
+def caminhos(*nomes):
+    """Como a fila grava (str(Path)): no Windows "/l/A.pdf" vira "\\l\\A.pdf"."""
+    return [str(Path(n)) for n in nomes]
 
 
 @pytest.fixture
@@ -19,7 +25,7 @@ def test_adicionar_sem_repetir_e_gravar(dados):
     a = f.adicionar("/l/A.pdf", "/s")
     assert f.adicionar("/l/A.pdf", "/s") is None  # o mesmo arquivo ativo não entra duas vezes
     f.adicionar("/l/B.pdf", "/s", formato="pt")
-    assert [i.entrada for i in F.Fila.carregar().itens] == ["/l/A.pdf", "/l/B.pdf"]
+    assert [i.entrada for i in F.Fila.carregar().itens] == caminhos("/l/A.pdf", "/l/B.pdf")
     f.marcar(a.id, F.PRONTO)
     assert f.adicionar("/l/A.pdf", "/s") is not None  # pronto pode ser traduzido de novo
 
@@ -38,7 +44,7 @@ def test_mover_so_entre_os_que_esperam(dados):
     a, b, c = (f.adicionar(f"/l/{n}.pdf", "/s") for n in "ABC")
     f.marcar(a.id, F.TRADUZINDO)
     assert f.mover(c.id, 0)
-    assert [i.entrada for i in f.itens] == ["/l/A.pdf", "/l/C.pdf", "/l/B.pdf"]
+    assert [i.entrada for i in f.itens] == caminhos("/l/A.pdf", "/l/C.pdf", "/l/B.pdf")
     assert not f.mover(a.id, 2)  # o que está traduzindo não muda de lugar
     assert not f.remover(a.id)  # nem sai da lista sem cancelar
 

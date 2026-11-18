@@ -30,12 +30,11 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signal
 
+from app import motor
 from app.core import config
 from app.core.estado import Estado
 from app.core.nomes import nome_curto
 from app.worker.vigia import POUCAS_FALHAS, poucas  # noqa: F401 — POUCAS_FALHAS reexportado
-
-RAIZ = Path(__file__).resolve().parents[2]  # pasta que contém o pacote "app"
 
 ESPERA_LIMITE = 30 * 60  # o serviço limitou: mesma pausa do pipeline em shell
 ESPERA_CURTA = 60  # sobraram poucos trechos: tenta logo
@@ -165,7 +164,6 @@ class Tentativa(QObject):
         # arquivos são renomeados (mesmo disco, então é instantâneo).
         self.tmp = Path(tempfile.mkdtemp(prefix=".traduzindo-", dir=saida))
         args = [
-            "-m", "app.worker",
             "--entrada", e.entrada,
             "--saida", str(self.tmp),
             "--origem", e.origem,
@@ -178,18 +176,23 @@ class Tentativa(QObject):
 
         env = QProcessEnvironment.systemEnvironment()
         # O motor guarda modelos, fontes e o cache de traduções em ~/.cache e
-        # ~/.config. Apontar o HOME dele para a pasta de dados junta tudo ali.
+        # ~/.config (Path.home()). Apontar o HOME dele para a pasta de dados
+        # junta tudo ali. No Windows o Path.home() lê USERPROFILE, não HOME:
+        # sem isto, ~340 MB iriam para C:\Users\<pessoa>\.cache.
         env.insert("HOME", str(config.pasta_motor()))
+        if sys.platform == "win32":
+            env.insert("USERPROFILE", str(config.pasta_motor()))
         env.insert("PYTHONUNBUFFERED", "1")
         env.insert("PYTHONIOENCODING", "utf-8")
+        env.insert("PYTHONUTF8", "1")  # open() sem encoding em UTF-8 também no Windows
         self._proc.setProcessEnvironment(env)
-        self._proc.setWorkingDirectory(str(RAIZ))
+        self._proc.setWorkingDirectory(motor.pasta_de_trabalho())
         self._proc.setStandardErrorFile(str(self.log), QProcess.OpenModeFlag.Append)
         self._proc.readyReadStandardOutput.connect(self._ler)
         self._proc.finished.connect(self._fim)
         self._proc.errorOccurred.connect(self._erro_ao_iniciar)
         self._proc.started.connect(lambda: setattr(self, "_pid", self._proc.processId()))
-        self._proc.start(sys.executable, args)
+        self._proc.start(*motor.comando(args))
         self._leitor.start()
 
     def _ler_trechos(self) -> None:
@@ -217,6 +220,8 @@ class Tentativa(QObject):
         if not pid or not self.rodando():
             return
         if sys.platform == "win32":
+            # O worker se põe num Job Object que mata os filhos quando ele
+            # morre (ver worker/__main__.py), então basta encerrar ele.
             self._proc.kill()
             return
         try:

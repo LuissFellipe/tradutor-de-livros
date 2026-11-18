@@ -97,7 +97,7 @@ flowchart LR
         WK["Processo de tradução<br/>(pdf2zh_next)"]
         POS["Pós-processamento<br/>sumário · nome do arquivo"]
         CACHE[("Cache de traduções<br/>+ estado do trabalho")]
-        MOD[("Modelos de layout<br/>embutidos no instalador")]
+        MOD[("Modelos de layout<br/>baixados na 1ª tradução")]
         UI <-->|sinais Qt| ORQ
         ORQ -->|subprocesso| WK
         WK -->|progresso JSON| ORQ
@@ -311,13 +311,15 @@ tradutor-de-livros/
 ├── app/recursos/            fontes (OFL), ícone, setas do seletor
 ├── empacotamento/
 │   ├── gerar_icone.py       gera icone.png / .ico
-│   ├── pyinstaller.spec     (planejado) monta o executável
-│   ├── windows/             (planejado) script do Inno Setup (instalador .exe)
+│   ├── entrada.py           ponto de entrada do executável (janela ou motor)
+│   ├── tradutor.spec        PyInstaller: monta dist/TradutorDeLivros/
+│   ├── testar_executavel.py traduz e cancela com o motor empacotado (roda no CI)
+│   ├── windows/             script do Inno Setup (instalador .exe)
 │   ├── linux/               (planejado) receita do AppImage
 │   └── macos/               (planejado) receita do .dmg
 ├── tests/
 ├── .github/workflows/
-│   └── release.yml          (planejado) gera os instaladores nos três sistemas
+│   └── windows.yml          gera o instalador do Windows (à mão ou numa tag v*)
 ├── LICENSE                  (falta) AGPL-3.0
 └── README.md
 ```
@@ -331,9 +333,13 @@ Os itens marcados ainda não existem; ver [O que falta](#o-que-falta).
 O ponto central é **não exigir nada instalado na máquina da pessoa**: nem
 Python, nem Docker, nem bibliotecas.
 
-- **PyInstaller** junta o interpretador Python, o `pdf2zh_next`, o PySide6 e os
-  **modelos de layout** num único pacote. Os modelos vão embutidos para a
-  primeira tradução não parar para baixar arquivos sem explicação.
+- **PyInstaller** junta o interpretador Python, o `pdf2zh_next` e o PySide6
+  numa pasta (`empacotamento/tradutor.spec`) com dois executáveis: a janela e
+  o `motor`, que é o mesmo programa compilado como aplicativo de console. A
+  janela lança o motor no lugar do `python -m app.worker` (ver `app/motor.py`);
+  ele precisa ser de console porque o progresso volta pelo stdout. Os
+  **modelos e fontes do motor (~340 MB) não vão no pacote**: o BabelDOC os
+  baixa na primeira tradução (a tela diz "na primeira vez baixa…").
 - **Instalador por sistema:**
   - Windows: Inno Setup gera um `.exe` que instala em `%LOCALAPPDATA%`, sem
     pedir administrador, e cria o atalho no menu Iniciar;
@@ -343,8 +349,10 @@ Python, nem Docker, nem bibliotecas.
   macOS do próprio GitHub a cada *tag* de versão e publica tudo em *Releases*.
   O executável publicado sai do código público, por um processo que qualquer
   pessoa pode auditar.
-- **Tamanho esperado:** algumas centenas de MB, por causa dos modelos. A página
-  de download informa o tamanho.
+- **Tamanho:** a pasta montada no Linux tem 813 MB (o ambiente de
+  desenvolvimento tem 1,8 GB; o `gradio`, interface web do motor, fica de fora).
+  Os maiores são OpenCV (150 MB), PySide6 (120 MB) e SciPy (70 MB), que o
+  motor usa. O instalador sai comprimido.
 
 ### Por que não Docker
 
@@ -461,45 +469,41 @@ Lista de trabalho, na ordem em que deve ser feita. O que está em
 
 ### Etapa 4: instalador do Windows
 
-**Código que hoje só funciona no Linux:**
+**Código para o Windows** (feito; o que só o Windows mostra é conferido pelo
+`testar_executavel.py` no CI):
 
-- [ ] **Modo motor no executável.** A tradução roda num subprocesso lançado com
-  `python -m app.worker`. Empacotado, não existe `python`: o próprio
-  `TradutorDeLivros.exe` precisa aceitar um argumento que o faz rodar como
-  motor em vez de abrir a janela.
-- [ ] **Pasta do motor no Windows.** No Linux, o app aponta o `HOME` do
-  subprocesso para a pasta de dados, porque o BabelDOC grava modelos, fontes e
-  cache em `Path.home()`. No Windows o `Path.home()` lê `USERPROFILE`, não
-  `HOME`; sem ajuste, ~340 MB iriam para `C:\Users\<pessoa>\.cache`.
-- [ ] **Cancelar a árvore de processos.** No Windows o app encerra só o
-  processo principal do motor (`QProcess.kill`). Os filhos que ele cria
-  continuariam rodando escondidos. Usar `taskkill /T /F` ou um *Job Object*.
-- [ ] **Caminhos com acento e espaço** (`C:\Users\João\Meus Documentos`) e
-  saída do motor em UTF-8 no console do Windows.
+- [x] **Modo motor no executável.** Empacotado não existe `python`; a janela
+  lança o executável `motor` com `--motor` (`app/motor.py`,
+  `empacotamento/entrada.py`). O filho que o motor cria com `multiprocessing`
+  é o `motor.exe` relançado, e recebe os remendos do vigia antes do
+  `freeze_support()`.
+- [x] **Pasta do motor no Windows.** O `Path.home()` lá lê `USERPROFILE`; o app
+  aponta `HOME` e `USERPROFILE` do motor para a pasta de dados.
+- [x] **Cancelar a árvore de processos.** No Windows o worker se põe num *Job
+  Object* com `KILL_ON_JOB_CLOSE`: quando o app o encerra, os filhos morrem
+  junto (o equivalente do `setsid` do Linux).
+- [x] **UTF-8:** `PYTHONUTF8=1` e `PYTHONIOENCODING=utf-8` no motor. O teste do
+  executável usa pasta com espaço e acento.
 
 **Empacotamento:**
 
-- [ ] `empacotamento/pyinstaller.spec` em modo **pasta** (`onedir`), não arquivo
-  único: o `onefile` descompacta tudo a cada abertura (lento) e é o formato que
-  os antivírus mais marcam.
-- [ ] **Cortar o peso.** O ambiente tem 1,8 GB. Grandes candidatos a sair: o
-  `gradio` (169 MB, interface web do motor, não usada) e os módulos do PySide6
-  que o app não usa (o pacote inteiro tem 673 MB). Medir o tamanho final.
-- [ ] Fazer o executável funcionar **primeiro no Linux**: a maior parte dos
-  problemas do PyInstaller (arquivo de dados que não foi junto, import
-  escondido) é igual nos dois sistemas e aqui dá para testar.
-- [ ] **Decidir:** modelos e fontes do motor (~340 MB) **baixados na primeira
-  tradução**, com a mensagem "preparando o tradutor (só na primeira vez)", ou
-  **embutidos** no instalador. Baixar deixa o instalador menor; embutir
-  funciona sem internet na primeira vez. A seção
-  [Empacotamento](#empacotamento-e-distribuição) ainda descreve a opção embutida.
-- [ ] `empacotamento/windows/`: script do Inno Setup. Instala em
-  `%LOCALAPPDATA%\Programs` sem pedir administrador, cria o atalho no menu
-  Iniciar e o desinstalador, e pergunta se apaga também os dados (cache e
-  modelos).
-- [ ] `.github/workflows/release.yml`: numa *tag* `v*`, uma máquina Windows do
-  GitHub instala o Python 3.13 e as dependências, roda o PyInstaller e o Inno
-  Setup e anexa o `TradutorDeLivros-Setup.exe` em *Releases*.
+- [x] `empacotamento/tradutor.spec`, modo **pasta** (`onedir`). O `onefile`
+  descompacta tudo a cada abertura e é o formato que os antivírus mais marcam.
+- [x] **Peso:** 813 MB no Linux, sem `gradio` e sem os módulos do Qt que o app
+  não usa. Medir a pasta e o instalador no Windows.
+- [x] Executável funcionando **no Linux**: traduz, cancela sem deixar processo
+  e baixa os modelos na primeira vez. O que apareceu: o tradutor do Bing fica
+  em `pdf2zh_next.translator.translator_impl`, pasta sem `__init__.py`, que o
+  `collect_submodules` do PyInstaller não enxerga.
+- [x] **Modelos baixados na primeira tradução**, não embutidos (decisão de
+  2026-11-18: instalador menor, e o BabelDOC já faz o download sozinho).
+- [x] `empacotamento/windows/tradutor.iss`: instala em
+  `%LOCALAPPDATA%\Programs` sem administrador, atalho no menu Iniciar (e na
+  área de trabalho, opcional) e desinstalador que pergunta se apaga os dados.
+- [x] `.github/workflows/windows.yml`: testes, PyInstaller, teste do
+  executável, Inno Setup; o instalador sai como artefato, e numa *tag* `v*`
+  vai para *Releases*.
+- [ ] **Primeira execução do workflow** no Windows do GitHub.
 
 **Teste num Windows limpo** (PC ou máquina virtual com o Windows 11 de
 avaliação da Microsoft):

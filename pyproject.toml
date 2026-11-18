@@ -16,6 +16,7 @@ tradutor-de-livros = "app.__main__:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]
+empacotamento = ["pyinstaller>=6.11"]
 
 [tool.uv]
 package = false

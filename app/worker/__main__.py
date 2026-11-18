@@ -28,8 +28,8 @@ _canal = None
 def _preparar_saida() -> None:
     """Grupo de processos próprio e stdout reservado para o JSON.
 
-    - setsid: ao cancelar, o app encerra o grupo inteiro, inclusive os
-      processos filhos que o motor cria.
+    - setsid (Linux, macOS) / Job Object (Windows): ao cancelar, morrem
+      também os processos filhos que o motor cria.
     - O motor e as bibliotecas escrevem no stdout (inclusive os filhos). Uma
       cópia do stdout verdadeiro fica para o JSON, e o descritor 1 passa a
       apontar para o stderr, que o app grava no log.
@@ -40,9 +40,73 @@ def _preparar_saida() -> None:
             os.setsid()
         except OSError:
             pass
+    if sys.platform == "win32":
+        _job_que_leva_os_filhos()
     _canal = os.fdopen(os.dup(1), "w", buffering=1, encoding="utf-8")
     os.dup2(2, 1)
     sys.stdout = sys.stderr
+
+
+_job = None  # o handle precisa viver enquanto o processo vive
+
+
+def _job_que_leva_os_filhos() -> None:
+    """Windows: põe este processo num Job Object com KILL_ON_JOB_CLOSE.
+
+    Os filhos que o motor cria entram no mesmo job. Quando o app encerra este
+    processo (QProcess.kill = TerminateProcess), o único handle do job fecha e o
+    Windows encerra todos os membros. Sem isto o filho do motor ficaria rodando
+    escondido depois de "Cancelar", ainda mandando trechos ao Bing.
+    """
+    global _job
+    import ctypes
+    from ctypes import wintypes
+
+    class Basico(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64),
+            ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", wintypes.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+        ]
+
+    class ContadoresIO(ctypes.Structure):
+        _fields_ = [(n, ctypes.c_uint64) for n in (
+            "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+            "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+    class Estendido(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", Basico),
+            ("IoInfo", ContadoresIO),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateJobObjectW.restype = wintypes.HANDLE
+    k32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    k32.GetCurrentProcess.restype = wintypes.HANDLE
+    k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+
+    job = k32.CreateJobObjectW(None, None)
+    if not job:
+        return
+    info = Estendido()
+    info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    ok = k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info))  # 9 = ExtendedLimitInformation
+    if ok and k32.AssignProcessToJobObject(job, k32.GetCurrentProcess()):
+        _job = job
+    else:
+        print(f"Job Object não aplicado (erro {ctypes.get_last_error()})", file=sys.stderr)
 
 
 def emitir(evento: dict) -> None:

@@ -408,6 +408,12 @@ class Janela(QMainWindow):
         self._detalhe_fase = ""
         self._pausado = False
         self._kicker_texto = "TRADUZINDO"
+        # Previsão da fila inteira: fim do livro atual (instante, pelo ritmo
+        # medido) e segundos por página do último ritmo medido, que vale também
+        # para os livros que esperam.
+        self._pct = 0.0
+        self._fim_atual: float | None = None
+        self._seg_por_pagina: float | None = None
         self._tela_anterior: QWidget | None = None
 
         self.fundo = Fundo()
@@ -911,6 +917,8 @@ class Janela(QMainWindow):
         self._sair_da_espera()
         self._inicio = time.monotonic()
         self._marco = None
+        self._pct = 0.0
+        self._fim_atual = None
         self._acompanhar_pagina(forcar=True)
         self._atualizar_terminal()
         self.paginas.setCurrentWidget(self.tela_progresso)
@@ -977,8 +985,8 @@ class Janela(QMainWindow):
         if self.trabalho:  # tirar um livro da fila muda o "LIVRO 2 DE 5"
             self.kicker_prog.setText(self._kicker(self._kicker_texto))
         if depois:
-            nomes = ", ".join(nome_curto(Path(i.entrada).name) for i in depois)
-            linhas.insert(1, ("pendente", f"Na fila: mais {len(depois)}", nomes))
+            # Os nomes estão na janelinha da fila; aqui vai quando acaba tudo.
+            linhas.insert(1, ("pendente", f"Na fila: mais {len(depois)}", self._previsao_fila(depois)))
         tentativa = self.trabalho.estado.tentativas if self.trabalho else 1
         if tentativa > 1:
             linhas.append(("aviso", f"Tentativa {tentativa}", "continua de onde parou"))
@@ -986,6 +994,24 @@ class Janela(QMainWindow):
             linhas.append(("aviso", "Pausado", "o que já foi traduzido fica guardado"))
         self.terminal.definir(linhas)
         self._caber_explicacao()
+
+    def _previsao_fila(self, depois: list[F.ItemFila]) -> str:
+        """"tudo termina ~18:40": o livro atual pelo ritmo medido e os que
+        esperam pelas páginas, no mesmo ritmo (ou no da tela inicial, antes de
+        haver medida). Tempo de espera do Bing não entra: não dá para prever."""
+        spp = self._seg_por_pagina or SEGUNDOS_POR_PAGINA
+        agora = time.time()
+        if self._fim_atual is not None:
+            fim = max(self._fim_atual, agora)
+        else:
+            fim = agora + (self._n_paginas or 0) * spp * (1 - self._pct / 100)
+        sem_paginas = [i for i in depois if not i.paginas_livro]
+        fim += sum((i.paginas_livro or 0) * spp for i in depois)
+        quando = time.localtime(fim)
+        dias = (datetime.fromtimestamp(fim).date() - datetime.now().date()).days
+        dia = "" if dias <= 0 else "amanhã " if dias == 1 else f"em {dias} dias, "
+        texto = f"tudo termina ~{dia}{time.strftime('%H:%M', quando)}"
+        return texto + ("+" if sem_paginas else "")  # algum sem contagem de páginas: no mínimo isso
 
     def _caber_explicacao(self):
         """A caixa "Por que demora?" só aparece se couber: o terminal cresce
@@ -1240,6 +1266,7 @@ class Janela(QMainWindow):
 
     def _progresso(self, ev: dict):
         pct = max(0.0, min(100.0, ev["porcento"]))
+        self._pct = pct
         self.placar.definir(pct / 100)
         if ev.get("fase", -1) >= 0:
             self._fase = ev["fase"]
@@ -1263,8 +1290,12 @@ class Janela(QMainWindow):
         t0, p0 = self._marco
         if pct - p0 >= 1.0 and agora - t0 >= 20:
             restante = (agora - t0) / (pct - p0) * (100 - pct)
-            fim = time.strftime("%H:%M", time.localtime(time.time() + restante))
+            self._fim_atual = time.time() + restante
+            if self._n_paginas:
+                self._seg_por_pagina = (agora - t0) / (pct - p0) * 100 / self._n_paginas
+            fim = time.strftime("%H:%M", time.localtime(self._fim_atual))
             self.placar.definir(faltam=duracao(restante), termina=fim)
+            self._atualizar_terminal()
 
     def _novos_trechos(self, novos: list):
         self._trechos = (self._trechos + novos)[-5:]

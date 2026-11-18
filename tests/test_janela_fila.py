@@ -253,3 +253,29 @@ def test_tirar_da_fila_apaga_o_estado_de_antes(tmp_path, monkeypatch):
     assert [i.entrada for i in fila.itens] == [str(a)]
     assert all(p.id != e.id for p in estado.todos_pendentes())
     assert not ex.tirar(ex.atual.id)  # o que está traduzindo só sai cancelando
+
+
+def test_previsao_da_fila_inteira(janela):
+    import time
+
+    j, app, tmp = janela
+    for n in "ABC":
+        j.escolher_pdf(_pdf(tmp / f"{n}.pdf"))  # 3 páginas cada
+    j.traduzir()
+    linha = next(l for l in j.terminal.linhas if l[1].startswith("Na fila"))
+    assert linha[2].startswith("tudo termina ~")
+
+    # Ritmo medido: 10 min por página; o atual acaba daqui a 1 h. Os 2 que
+    # esperam somam 6 páginas = 1 h. Fim: daqui a 2 h.
+    agora = time.time()
+    j._fim_atual = agora + 3600
+    j._seg_por_pagina = 600
+    esperado = time.strftime("%H:%M", time.localtime(agora + 7200))
+    assert j._previsao_fila(j.executor.esperando()) in (
+        f"tudo termina ~{esperado}", f"tudo termina ~amanhã {esperado}")
+
+    j._fim_atual = agora + 2 * 86400  # passa de um dia
+    assert " dias, " in j._previsao_fila(j.executor.esperando())  # 2 ou 3, conforme a hora do teste
+
+    j.executor.fila.item(j.executor.esperando()[0].id).paginas_livro = None
+    assert j._previsao_fila(j.executor.esperando()).endswith("+")  # sem contagem: no mínimo isso

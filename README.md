@@ -6,11 +6,12 @@ estavam. É feito para quem **não é da área de computação**. A pessoa insta
 escolhe o PDF e recebe o livro traduzido, sem terminal, sem Docker e sem
 configurar nada.
 
-> **Estado:** protótipo no Linux com retomada e tratamento de erros (etapas 1
-> e 2 do [roteiro](#roteiro)). Ele escolhe ou recebe o PDF arrastado e confere
-> o arquivo antes de começar. Mostra o progresso com estimativa, pausa,
-> cancela, espera e tenta de novo sozinho e continua depois de fechar ou
-> desligar. Ainda não há instalador; ver
+> **Estado:** protótipo completo no Linux (etapas 1 a 3 do [roteiro](#roteiro)).
+> Ele escolhe ou recebe o PDF arrastado e confere o arquivo antes de começar.
+> Traduz vários livros em fila, um de cada vez, com a ordem ajustável. Mostra o
+> progresso com estimativa, pausa, cancela, espera e tenta de novo sozinho e
+> continua depois de fechar ou desligar. Também corrige o sumário. **Ainda não há
+> instalador**: ver [O que falta](#o-que-falta) e
 > [Rodar o protótipo](#rodar-o-protótipo).
 
 ---
@@ -29,6 +30,7 @@ configurar nada.
 - [Origem](#origem)
 - [Decisões de arquitetura](#decisões-de-arquitetura)
 - [Roteiro](#roteiro)
+- [O que falta](#o-que-falta)
 
 ---
 
@@ -308,16 +310,19 @@ tradutor-de-livros/
 │   └── worker/              subprocesso sobre o pdf2zh_next
 ├── app/recursos/            fontes (OFL), ícone, setas do seletor
 ├── empacotamento/
-│   ├── pyinstaller.spec     monta o executável com Python e modelos embutidos
-│   ├── windows/             script do Inno Setup (instalador .exe)
-│   ├── linux/               receita do AppImage
-│   └── macos/               receita do .dmg
+│   ├── gerar_icone.py       gera icone.png / .ico
+│   ├── pyinstaller.spec     (planejado) monta o executável
+│   ├── windows/             (planejado) script do Inno Setup (instalador .exe)
+│   ├── linux/               (planejado) receita do AppImage
+│   └── macos/               (planejado) receita do .dmg
 ├── tests/
 ├── .github/workflows/
-│   └── release.yml          gera os instaladores nos três sistemas
-├── LICENSE                  AGPL-3.0
+│   └── release.yml          (planejado) gera os instaladores nos três sistemas
+├── LICENSE                  (falta) AGPL-3.0
 └── README.md
 ```
+
+Os itens marcados ainda não existem; ver [O que falta](#o-que-falta).
 
 ---
 
@@ -432,7 +437,118 @@ cada peça do pipeline vira no app:
 1. ~~**Protótipo no Linux:** janela, escolher PDF, progresso, abrir resultado.~~ Feito.
 2. ~~**Retomada e erros:** estado em disco, cancelamento, mensagens em português.~~ Feito.
 3. ~~**Pós-processamento:** sumário e nome curto portados do shell para Python.~~ Feito.
+   - ~~**Fila de vários livros:** um de cada vez, com ordem ajustável e previsão de quando tudo termina.~~ Feito.
 4. **Instalador do Windows** no GitHub Actions, testado numa máquina limpa.
 5. **AppImage e `.dmg`.**
 6. **Artigos por DOI:** colar o DOI e baixar a versão de acesso aberto
    (OpenAlex / Europe PMC) antes de traduzir.
+
+---
+
+## O que falta
+
+Lista de trabalho, na ordem em que deve ser feita. O que está em
+**Decidir** espera uma escolha antes de virar código.
+
+### Antes do instalador: fechar o protótipo
+
+- [ ] **Teste com livros de verdade na tela do autor** (KDE, Wayland). Até
+  aqui, a fila, a reordenação, a previsão de tempo, o ícone da bandeja e o
+  "Segundo plano" só foram testados sem janela visível (`offscreen`).
+- [ ] **"Escolher livro" que às vezes não abre.** Hipótese: o portal do desktop
+  (ao abrir, o Qt avisa `Could not register app ID` no portal). Os erros da
+  janela agora vão para `logs/erros.log`; falta reproduzir.
+
+### Etapa 4: instalador do Windows
+
+**Código que hoje só funciona no Linux:**
+
+- [ ] **Modo motor no executável.** A tradução roda num subprocesso lançado com
+  `python -m app.worker`. Empacotado, não existe `python`: o próprio
+  `TradutorDeLivros.exe` precisa aceitar um argumento que o faz rodar como
+  motor em vez de abrir a janela.
+- [ ] **Pasta do motor no Windows.** No Linux, o app aponta o `HOME` do
+  subprocesso para a pasta de dados, porque o BabelDOC grava modelos, fontes e
+  cache em `Path.home()`. No Windows o `Path.home()` lê `USERPROFILE`, não
+  `HOME`; sem ajuste, ~340 MB iriam para `C:\Users\<pessoa>\.cache`.
+- [ ] **Cancelar a árvore de processos.** No Windows o app encerra só o
+  processo principal do motor (`QProcess.kill`). Os filhos que ele cria
+  continuariam rodando escondidos. Usar `taskkill /T /F` ou um *Job Object*.
+- [ ] **Caminhos com acento e espaço** (`C:\Users\João\Meus Documentos`) e
+  saída do motor em UTF-8 no console do Windows.
+
+**Empacotamento:**
+
+- [ ] `empacotamento/pyinstaller.spec` em modo **pasta** (`onedir`), não arquivo
+  único: o `onefile` descompacta tudo a cada abertura (lento) e é o formato que
+  os antivírus mais marcam.
+- [ ] **Cortar o peso.** O ambiente tem 1,8 GB. Grandes candidatos a sair: o
+  `gradio` (169 MB, interface web do motor, não usada) e os módulos do PySide6
+  que o app não usa (o pacote inteiro tem 673 MB). Medir o tamanho final.
+- [ ] Fazer o executável funcionar **primeiro no Linux**: a maior parte dos
+  problemas do PyInstaller (arquivo de dados que não foi junto, import
+  escondido) é igual nos dois sistemas e aqui dá para testar.
+- [ ] **Decidir:** modelos e fontes do motor (~340 MB) **baixados na primeira
+  tradução**, com a mensagem "preparando o tradutor (só na primeira vez)", ou
+  **embutidos** no instalador. Baixar deixa o instalador menor; embutir
+  funciona sem internet na primeira vez. A seção
+  [Empacotamento](#empacotamento-e-distribuição) ainda descreve a opção embutida.
+- [ ] `empacotamento/windows/`: script do Inno Setup. Instala em
+  `%LOCALAPPDATA%\Programs` sem pedir administrador, cria o atalho no menu
+  Iniciar e o desinstalador, e pergunta se apaga também os dados (cache e
+  modelos).
+- [ ] `.github/workflows/release.yml`: numa *tag* `v*`, uma máquina Windows do
+  GitHub instala o Python 3.13 e as dependências, roda o PyInstaller e o Inno
+  Setup e anexa o `TradutorDeLivros-Setup.exe` em *Releases*.
+
+**Teste num Windows limpo** (PC ou máquina virtual com o Windows 11 de
+avaliação da Microsoft):
+
+- [ ] instalar sem senha de administrador e abrir pelo menu Iniciar;
+- [ ] traduzir um livro do começo ao fim, com a primeira execução baixando os
+  modelos (se essa for a decisão);
+- [ ] pausar, cancelar (conferir no Gerenciador de Tarefas que não sobrou
+  processo), fechar no meio e retomar;
+- [ ] fila com dois livros, ícone da bandeja e notificação;
+- [ ] desinstalar e conferir o que ficou.
+
+**Aviso do Windows (SmartScreen):**
+
+- [ ] Primeira versão **sem assinatura**, com o passo a passo
+  *Mais informações → Executar assim mesmo* (com captura de tela) na página de
+  download.
+- [ ] Depois de o repositório ficar público, pedir assinatura gratuita ao
+  [SignPath](https://signpath.org/) (para código aberto). Alternativa paga:
+  Azure Trusted Signing (cerca de US$ 10/mês).
+
+### Para abrir o repositório
+
+- [ ] Arquivo `LICENSE` com o texto da AGPL-3.0 (o `pyproject.toml` já declara a
+  licença, mas o arquivo não existe).
+- [ ] Rever caminhos pessoais e dados do autor no README e no histórico.
+- [ ] Página de download com tamanho, requisitos e o aviso do SmartScreen.
+
+### Etapa 5: AppImage (Linux) e `.dmg` (macOS)
+
+- [ ] Receita do AppImage em `empacotamento/linux/` e do `.dmg` em
+  `empacotamento/macos/`, no mesmo workflow.
+- [ ] macOS: sem assinatura da Apple, o Gatekeeper bloqueia com mais força que
+  o SmartScreen; avaliar o custo (US$ 99/ano) antes de prometer o `.dmg`.
+
+### Etapa 6: artigos por DOI
+
+- [ ] Colar o DOI, achar a versão de acesso aberto (OpenAlex / Europe PMC),
+  baixar e mandar para a fila.
+
+### Depois, se fizer falta
+
+- [ ] Escolher o serviço de tradução na janela. O motor já aceita
+  `--motor google`, mas a janela não oferece; a tabela de
+  [Serviço de tradução](#serviço-de-tradução) também cita API com chave
+  própria, que não existe.
+- [ ] A previsão de quando a fila termina não conta as esperas do limite do
+  Bing, e fica otimista enquanto roda um livro retomado (o cache acelera o
+  ritmo medido).
+- [ ] Sumário corrigido custa uma rodada do motor por página (~30–40 s cada);
+  17 páginas somam ~10 min.
+

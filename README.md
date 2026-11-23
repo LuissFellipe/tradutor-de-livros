@@ -550,7 +550,9 @@ Não haverá versão para macOS (decisão de 2026-11-23).
   1 página em 50 s com 0 falhas, e o cancelamento deixou 0 processos.
 - [x] Os programas que o app abre (leitor de PDF, `xdg-user-dir`) não herdam
   mais o `LD_LIBRARY_PATH` que o PyInstaller põe para a pasta `_internal`.
-- [ ] Primeira execução do job `linux` no GitHub.
+- [x] Primeira execução do job `linux` no GitHub (2026-11-23): AppImage de
+  **270 MB**; o motor de dentro dele traduziu com 0 falhas, o cancelamento
+  deixou 0 processos e a janela abriu e ficou aberta.
 - [ ] Abrir o `.AppImage` com dois cliques no KDE e numa distribuição comum
   (Ubuntu ou Mint), já que o público não usa Arch.
 

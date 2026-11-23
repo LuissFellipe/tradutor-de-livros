@@ -63,13 +63,13 @@ def motor(app: Path) -> Path:
     return app / ("motor.exe" if sys.platform == "win32" else "motor")
 
 
-def processos_motor() -> int:
+def processos_motor(app: Path) -> int:
     """Quantos processos do motor empacotado estão vivos."""
     if sys.platform == "win32":
         saida = subprocess.run(["tasklist", "/FI", "IMAGENAME eq motor.exe", "/NH"],
                                capture_output=True, text=True).stdout
         return sum(1 for linha in saida.splitlines() if linha.lower().startswith("motor.exe"))
-    saida = subprocess.run(["pgrep", "-f", "TradutorDeLivros/motor --motor"], capture_output=True, text=True).stdout
+    saida = subprocess.run(["pgrep", "-f", f"{motor(app)} --motor"], capture_output=True, text=True).stdout
     return len(saida.split())
 
 
@@ -126,14 +126,14 @@ def cancelar(app: Path, pasta: Path) -> list[str]:
         if b'"progresso"' in linha or time.time() > limite:
             break
     time.sleep(3)
-    antes = processos_motor()
+    antes = processos_motor(app)
     if sys.platform == "win32":
         p.kill()  # TerminateProcess, igual ao QProcess.kill do app
     else:
         os.killpg(p.pid, signal.SIGKILL)  # o app encerra o grupo (ver trabalho.py)
     p.wait()
     time.sleep(5)
-    depois = processos_motor()
+    depois = processos_motor(app)
     print(f"cancelar: {antes} processos do motor antes, {depois} depois")
     erros = []
     if antes < 2:

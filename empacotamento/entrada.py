@@ -15,9 +15,31 @@ reimportando o módulo do worker, mas empacotado o Windows não reimporta nada.
 """
 
 import multiprocessing
+import os
 import sys
 
+
+def devolver_ambiente_do_sistema() -> None:
+    """Linux: tira as bibliotecas do pacote do ambiente dos programas que o app abrir.
+
+    O PyInstaller relança o programa com LD_LIBRARY_PATH apontando para a pasta
+    `_internal` (medido em 2026-11-23), e todo processo filho herda isso: o
+    leitor de PDF aberto por "Abrir livro traduzido" (xdg-open → Okular etc.)
+    e o `xdg-user-dir` carregariam o Qt e as bibliotecas do pacote no lugar
+    das do sistema. O próprio programa não perde nada, porque o carregador
+    só lê a variável quando o processo começa; e o `motor` refaz a sua.
+    """
+    if not sys.platform.startswith("linux") or not getattr(sys, "frozen", False):
+        return
+    original = os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
+    if original:
+        os.environ["LD_LIBRARY_PATH"] = original
+    else:
+        os.environ.pop("LD_LIBRARY_PATH", None)
+
+
 if __name__ == "__main__":
+    devolver_ambiente_do_sistema()
     if "--multiprocessing-fork" in sys.argv:
         from app.worker import vigia
 

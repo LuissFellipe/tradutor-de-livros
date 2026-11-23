@@ -1,0 +1,4 @@
+#!/bin/sh
+# Entrada do AppImage: abre a janela que está na pasta do PyInstaller.
+AQUI="$(dirname "$(readlink -f "$0")")"
+exec "$AQUI/usr/lib/tradutor-de-livros/TradutorDeLivros" "$@"

@@ -62,8 +62,9 @@ O comando imprime uma linha JSON por evento (`etapa`, `progresso`, `concluido`, 
 ## Experiência de uso
 
 1. A pessoa baixa o instalador da página de *Releases* (`.exe` no Windows,
-   `.AppImage` no Linux, `.dmg` no macOS) e instala como qualquer programa,
-   **sem senha de administrador**.
+   `.AppImage` no Linux) e abre como qualquer programa, **sem senha de
+   administrador**. No Linux não há instalação: basta marcar o arquivo como
+   executável e abrir.
 2. Abre o programa e vê uma única janela:
    - botão **Escolher PDF** (ou arrastar o arquivo para a janela);
    - idioma de origem (detectado; padrão inglês) e de destino (português);
@@ -241,7 +242,6 @@ Tudo fica na pasta de dados do usuário, nunca na pasta de instalação:
 |---|---|
 | Windows | `%LOCALAPPDATA%\TradutorDeLivros\` |
 | Linux | `~/.local/share/tradutor-de-livros/` |
-| macOS | `~/Library/Application Support/TradutorDeLivros/` |
 
 ```
 cache/        trechos já traduzidos (pdf2zh_next)
@@ -315,11 +315,10 @@ tradutor-de-livros/
 │   ├── tradutor.spec        PyInstaller: monta dist/TradutorDeLivros/
 │   ├── testar_executavel.py traduz e cancela com o motor empacotado (roda no CI)
 │   ├── windows/             script do Inno Setup (instalador .exe)
-│   ├── linux/               (planejado) receita do AppImage
-│   └── macos/               (planejado) receita do .dmg
+│   └── linux/               receita do AppImage (montar_appimage.sh, AppRun, .desktop)
 ├── tests/
 ├── .github/workflows/
-│   └── windows.yml          gera o instalador do Windows (à mão ou numa tag v*)
+│   └── versoes.yml          gera o .exe do Windows e o AppImage do Linux (à mão ou numa tag v*)
 ├── LICENSE                  (falta) AGPL-3.0
 └── README.md
 ```
@@ -343,10 +342,14 @@ Python, nem Docker, nem bibliotecas.
 - **Instalador por sistema:**
   - Windows: Inno Setup gera um `.exe` que instala em `%LOCALAPPDATA%`, sem
     pedir administrador, e cria o atalho no menu Iniciar;
-  - Linux: AppImage, um arquivo só, executável direto;
-  - macOS: `.dmg` com o app para arrastar até Aplicativos.
-- **GitHub Actions** monta os três instaladores em máquinas Windows, Linux e
-  macOS do próprio GitHub a cada *tag* de versão e publica tudo em *Releases*.
+  - Linux: AppImage, um arquivo só, executável direto
+    (`empacotamento/linux/montar_appimage.sh`). É montado no Ubuntu 22.04,
+    porque usa a glibc do computador e só roda onde ela é igual ou mais nova.
+  - macOS: não terá versão.
+- **GitHub Actions** (`.github/workflows/versoes.yml`) monta as duas versões em
+  máquinas Windows e Linux do próprio GitHub. Cada uma passa por uma tradução
+  de verdade e pelo cancelamento antes de sair. A cada *tag* de versão, as duas
+  vão para *Releases*.
   O executável publicado sai do código público, por um processo que qualquer
   pessoa pode auditar.
 - **Tamanho:** a pasta montada no Linux tem 813 MB (o ambiente de
@@ -447,7 +450,7 @@ cada peça do pipeline vira no app:
 3. ~~**Pós-processamento:** sumário e nome curto portados do shell para Python.~~ Feito.
    - ~~**Fila de vários livros:** um de cada vez, com ordem ajustável e previsão de quando tudo termina.~~ Feito.
 4. **Instalador do Windows** no GitHub Actions, testado numa máquina limpa.
-5. **AppImage e `.dmg`.**
+5. **AppImage do Linux** no mesmo workflow do Windows. Não haverá versão para macOS.
 6. **Artigos por DOI:** colar o DOI e baixar a versão de acesso aberto
    (OpenAlex / Europe PMC) antes de traduzir.
 
@@ -500,7 +503,7 @@ Lista de trabalho, na ordem em que deve ser feita. O que está em
 - [x] `empacotamento/windows/tradutor.iss`: instala em
   `%LOCALAPPDATA%\Programs` sem administrador, atalho no menu Iniciar (e na
   área de trabalho, opcional) e desinstalador que pergunta se apaga os dados.
-- [x] `.github/workflows/windows.yml`: testes, PyInstaller, teste do
+- [x] `.github/workflows/versoes.yml` (job `windows`): testes, PyInstaller, teste do
   executável, Inno Setup; o instalador sai como artefato, e numa *tag* `v*`
   vai para *Releases*.
 - [x] **Workflow rodando no Windows do GitHub** (2026-11-18): instalador de
@@ -537,12 +540,19 @@ avaliação da Microsoft):
 - [ ] Rever caminhos pessoais e dados do autor no README e no histórico.
 - [ ] Página de download com tamanho, requisitos e o aviso do SmartScreen.
 
-### Etapa 5: AppImage (Linux) e `.dmg` (macOS)
+### Etapa 5: AppImage (Linux)
 
-- [ ] Receita do AppImage em `empacotamento/linux/` e do `.dmg` em
-  `empacotamento/macos/`, no mesmo workflow.
-- [ ] macOS: sem assinatura da Apple, o Gatekeeper bloqueia com mais força que
-  o SmartScreen; avaliar o custo (US$ 99/ano) antes de prometer o `.dmg`.
+Não haverá versão para macOS (decisão de 2026-11-23).
+
+- [x] Receita em `empacotamento/linux/` (`montar_appimage.sh`, `AppRun`,
+  `.desktop`) e job `linux` no `versoes.yml`, montado no Ubuntu 22.04.
+- [x] A pasta do AppImage testada no Linux do autor (2026-11-23): traduziu
+  1 página em 50 s com 0 falhas, e o cancelamento deixou 0 processos.
+- [x] Os programas que o app abre (leitor de PDF, `xdg-user-dir`) não herdam
+  mais o `LD_LIBRARY_PATH` que o PyInstaller põe para a pasta `_internal`.
+- [ ] Primeira execução do job `linux` no GitHub.
+- [ ] Abrir o `.AppImage` com dois cliques no KDE e numa distribuição comum
+  (Ubuntu ou Mint), já que o público não usa Arch.
 
 ### Etapa 6: artigos por DOI
 

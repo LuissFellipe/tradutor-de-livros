@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Tradutor de Livros
+GenericName=Tradutor de PDF
+Comment=Traduz livros e artigos em PDF para o português sem desmontar o layout
+Exec=TradutorDeLivros %f
+Icon=tradutor-de-livros
+Terminal=false
+Categories=Office;Education;
+MimeType=application/pdf;
+Keywords=traduzir;tradução;PDF;livro;artigo;
+StartupWMClass=TradutorDeLivros
